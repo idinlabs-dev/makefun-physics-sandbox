@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STRESSPOINT: Contraption &amp; Crash Foundry</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: #0F172A;
+    color: #F1F5F9;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #topBar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    background: rgba(15, 23, 42, 0.92);
+    border-bottom: 3px solid #991B1B;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  #topBar h1 { font-size: 16px; margin: 0; letter-spacing: 1px; white-space: nowrap; }
+  #topBar h1 span { color: #FDE047; }
+  .top-btn {
+    font-size: 14px; font-weight: 700;
+    background: #1E3A8A; color: #fff;
+    border: 2px solid #3B82F6; border-radius: 8px;
+    padding: 5px 9px; cursor: pointer; white-space: nowrap;
+  }
+  .top-btn:hover { background: #2563EB; }
+  .top-btn.active { background: #F59E0B; border-color: #FDE047; color: #0F172A; }
+  .top-btn.danger { background: #991B1B; border-color: #EF4444; }
+  #topScore { font-size: 15px; font-weight: 800; color: #FDE047; margin-left: auto; white-space: nowrap; }
+  /* The stage flexes to the viewport height so top bar + canvas + toolbar
+     all fit in one 1280x800 screenshot; the wrap keeps the 1280:800 aspect
+     so the scorecard and controls pill stay aligned to the canvas. */
+  #stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  #canvasWrap { position: relative; height: 100%; aspect-ratio: 1280 / 800; max-width: 100%; }
+  #gameCanvas { display: block; width: 100%; height: 100%; background: #1E293B; }
+  /* Narrow on purpose (was 420px): at 1280x800 a 420px scorecard covered
+     the east ledge, bridge east end, citadel and paddlewheel. At 310px /
+     14px the panel ends around x=890 and every line fits on one line
+     (measured with measureText, longest line 280px vs 282px inner width),
+     so the panel is ~175px tall and the whole play area stays visible.
+     pointer-events:none so clicks on the canvas under the panel still
+     reach the canvas (the panel used to swallow build clicks). */
+  #scorecard {
+    position: absolute; top: 10px; right: 10px; width: 310px;
+    pointer-events: none;
+    background: rgba(15, 23, 42, 0.92);
+    border: 2px solid #22D3EE; border-radius: 10px; padding: 10px 12px;
+    font-size: 14px; font-weight: 700; line-height: 1.35;
+  }
+  #scorecard .score-title { font-size: 14px; color: #22D3EE; margin-bottom: 2px; }
+  #scorecard .score-points { font-size: 14px; color: #FDE047; }
+  #scorecard .score-target { font-size: 14px; color: #F59E0B; }
+  #snapLabel {
+    display: none; position: absolute; left: 12px; top: 12px; pointer-events: none;
+    background: rgba(0, 0, 0, 0.75); color: #22D3EE;
+    font-size: 16px; font-weight: 800; padding: 8px 12px; border-radius: 8px;
+  }
+  /* Controls pill moved to the BOTTOM-LEFT (was bottom-right, where it
+     covered the paddlewheel, crates and east ledge). Bottom-left only
+     covers empty floor. pointer-events:none so it never swallows clicks. */
+  #controlsPill {
+    position: absolute; left: 10px; bottom: 10px; max-width: 480px;
+    pointer-events: none;
+    background: rgba(0, 0, 0, 0.75); color: #fff;
+    font-size: 14px; font-weight: 700; line-height: 1.5;
+    padding: 10px 14px; border-radius: 10px;
+  }
+  #toolbar {
+    background: rgba(15, 23, 42, 0.92);
+    border-top: 3px solid #1E3A8A;
+    padding: 6px 16px 8px;
+    flex-shrink: 0;
+  }
+  #toolbarTitle { font-size: 15px; font-weight: 800; color: #FDE047; margin-bottom: 4px; }
+  #toolbarSlots { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tool-slot {
+    position: relative; width: 96px; height: 58px;
+    background: #1E293B; color: #F1F5F9;
+    border: 2px solid #475569; border-radius: 8px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 2px;
+  }
+  .tool-slot.selected { border-color: #FDE047; background: #334155; transform: translateY(-3px); }
+  .tool-slot:hover { border-color: #22D3EE; }
+  .tool-icon { width: 64px; height: 26px; }
+  .tool-label { font-size: 14px; font-weight: 700; line-height: 1.1; text-align: center; }
+  .tool-key {
+    position: absolute; top: 2px; left: 4px;
+    background: #991B1B; color: #fff; font-size: 14px; font-weight: 800;
+    min-width: 20px; text-align: center; border-radius: 4px; padding: 1px 4px;
+  }
+  .tool-count {
+    position: absolute; top: 2px; right: 4px;
+    background: #1E3A8A; color: #fff; font-size: 14px; font-weight: 800;
+    min-width: 20px; text-align: center; border-radius: 4px; padding: 1px 4px;
+  }
+  #footerNote { text-align: center; font-size: 15px; color: #94A3B8; padding: 8px; }
+</style>
+</head>
+<body>
+  <div id="topBar">
+    <h1>STRESSPOINT: <span>Contraption &amp; Crash Foundry</span></h1>
+    <button class="top-btn" data-preset="1">[Preset 1]</button>
+    <button class="top-btn" data-preset="2">[Preset 2]</button>
+    <button class="top-btn" data-preset="3">[Preset 3]</button>
+    <button class="top-btn" data-preset="4">[Blueprint]</button>
+    <button class="top-btn danger" id="resetButton">RESET</button>
+    <button class="top-btn" id="slowMoButton">SLOW-MO ON</button>
+    <button class="top-btn" id="muteButton">SOUND: ON</button>
+    <span id="topScore">0 PTS — RANK F</span>
+  </div>
+
+  <div id="stage">
+    <div id="canvasWrap">
+    <canvas id="gameCanvas" width="1280" height="800"></canvas>
+    <div id="scorecard">
+      <div class="score-title" id="scoreHeader">CONSTRUCTION RESULT &amp; TELEMETRY</div>
+      <div id="scoreStatus">CONSTRUCTION RESULT: PRESET 1 — ACTIVE DEMOLITION</div>
+      <div id="scoreMotion">BUILT PARTS IN MOTION: 0 / 0 BODIES</div>
+      <div id="scoreAir">VEHICLE AIR DISTANCE: 0.0 m (0.0 m/s)</div>
+      <div id="scoreCollapse">STRUCTURAL COLLAPSE: 0% (0 Joints Snapped)</div>
+      <div class="score-points" id="scorePoints">SANDBOX SCORE: 0 PTS — RANK: F</div>
+      <div class="score-target" id="scoreTarget">TARGET: COLLAPSE ≥ 70% — 0% NOW</div>
+      <div id="scoreDomino">DOMINO CHAIN: x0 • BEADS THROUGH BREACH: 0</div>
+    </div>
+    <div id="snapLabel">SNAP: NODE #14 [WELD READY]</div>
+    <div id="controlsPill">Left-drag: build / grab &amp; fling (spring tether) • Right-click: slice • 1-9/0: select tool • W/A/S/D or arrows: drive • SPACE: thrusters + detonate C4 • T: 0.25x bullet-time • R: reset to blueprint • F1-F4: switch presets</div>
+    </div>
+  </div>
+
+  <div id="toolbar">
+    <div id="toolbarTitle">BUILD &amp; SPAWN TOOLBAR (CLICK OR PRESS 1-9)</div>
+    <div id="toolbarSlots"></div>
+  </div>
+
+  <div id="footerNote" style="display:none">Build a contraption, press SPACE, watch it break spectacularly, read the score, rebuild it better.</div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
